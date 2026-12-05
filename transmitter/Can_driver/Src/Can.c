@@ -6,7 +6,7 @@
  */
 #include <stddef.h>
 #include "Can.h"                    /* Can_ConfigType + 9 API                */
-#include "Can_GeneralTypes.h"       /* Can_PduType · Can_HwType · trang thai */
+#include "Can_GeneralTypes.h"       /* Can_PduType Ë‡ Can_HwType Ë‡ trang thai */
 #include "SchM_Can.h"               /* 4 Can_MainFunction_*                  */
 #include "CanIf_Can.h"              /* 4 Mandatory Interfaces */
 #include "Det.h"                    /* Development Error */
@@ -191,7 +191,7 @@ void Can_Init(const Can_ConfigType* Config)
 /* =============================================================================
  *  Std_ReturnType Can_SetControllerMode(uint8 Controller,
  *                                      Can_ControllerStateType Transition)
- *  [SWS_Can_00183] · Service ID 0x03
+ *  [SWS_Can_00183] Ë‡ Service ID 0x03
  *  Vao/thoat freeze bang thanh ghi MCR truc tiep
  * ========================================================================== */
 Std_ReturnType Can_SetControllerMode( uint8 Controller, Can_ControllerStateType Transition)
@@ -366,7 +366,7 @@ void Can_GetVersionInfo(Std_VersionInfoType* versioninfo)
 }
 
 /* =============================================================================
- *  void Can_DeInit(void)      [SWS_Can_00215] · Service ID 0x0f
+ *  void Can_DeInit(void)      [SWS_Can_00215] Ë‡ Service ID 0x0f
  *  Chi duoc goi khi moi controller o STOPPED  [SWS_Can_00290]
  * ========================================================================== */
 void Can_DeInit(void)
@@ -429,4 +429,195 @@ const Can_ConfigType Can_ConfigSet = {
 
     .MaxMsgBuff    = 16u
 };
+Std_ReturnType Can_Write( Can_HwHandleType Hth, const Can_PduType* PduInfo)
+
+{
+    const Can_ConfigType *cfg = Can_ConfigPtr;
+    const Can_HwType     *hth = NULL_PTR;
+    flexcan_data_info_t   info;
+    uint8                 hwUnit;
+    uint8                 mb;
+    uint8                 i;
+
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+    if (Can_ModuleState != CAN_STATE_READY)         /* [SWS_Can_00216]      */
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_WRITE_SID, CAN_E_UNINIT);
+        return E_NOT_OK;
+    }
+    if ((PduInfo == NULL_PTR) || (PduInfo->sdu == NULL_PTR))  /* [SWS_Can_00219] */
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_WRITE_SID, CAN_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (PduInfo->length > CAN_MB_DATA_BYTES)        /* [SWS_Can_00218]      */
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_WRITE_SID, CAN_E_PARAM_DATA_LENGTH);
+        return E_NOT_OK;
+    }
+    if (cfg == NULL_PTR)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_WRITE_SID, CAN_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+#endif
+
+    /* -- tim HTH theo handle  [SWS_Can_00217] ---------------------------- */
+    for (i = 0u; i < cfg->HthCount; i++)
+    {
+        if (cfg->Hth[i].Hoh == Hth)
+        {
+            hth = &cfg->Hth[i];
+            break;
+        }
+    }
+    if (hth == NULL_PTR)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_WRITE_SID, CAN_E_PARAM_HANDLE);
+        return E_NOT_OK;
+    }
+
+    hwUnit = cfg->HwUnit;
+    mb     = hth->Hoh;                 /* moi HTH = 1 message buffer        */
+
+    /* -- MB dang ban?  [SWS_Can_00212] ----------------------------------- */
+    if (FLEXCAN_DRV_GetTransferStatus(hwUnit, mb) != STATUS_SUCCESS)
+    {
+        return CAN_BUSY;               /* [SWS_Can_00214]                  */
+    }
+
+    info.msg_id_type = ((PduInfo->id & CAN_ID_EXT_FLAG) != 0u)
+                       ? FLEXCAN_MSG_ID_EXT : FLEXCAN_MSG_ID_STD;
+    info.data_length = (uint32)PduInfo->length;
+    info.is_remote   = false;
+
+    /* luu swPduHandle de TxConfirmation dung sau  [SWS_Can_00276]          */
+    Can_TxPduHandle[hwUnit][mb] = PduInfo->swPduHandle;
+
+    if (FLEXCAN_DRV_Send(hwUnit, mb, &info, PduInfo->id, PduInfo->sdu)
+        != STATUS_SUCCESS)
+    {
+        return E_NOT_OK;
+    }
+    return E_OK;
+}
+void Can_MainFunction_Write(void)
+{
+    uint32 iflag;
+    uint8  i;
+    uint8  mb;
+
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+    if (Can_ModuleState != CAN_STATE_READY)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_MAINFUNCTION_WRITE_SID, CAN_E_UNINIT);
+        return;
+    }
+    if (Can_ConfigPtr == NULL_PTR)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_MAINFUNCTION_WRITE_SID, CAN_E_PARAM_POINTER);
+        return;
+    }
+#endif
+    iflag = CAN0->IFLAG1 & CAN0->IMASK1;
+
+    for (i = 0u; i < Can_ConfigPtr->HthCount; i++)
+    {
+        mb = Can_ConfigPtr->Hth[i].Hoh;
+        if ((iflag & ((uint32)1u << mb)) != 0u)
+        {
+            CAN0->IFLAG1 = ((uint32)1u << mb);           /* xoa co (W1C)   */
+            Can_FlexcanState[0].mbs[mb].state = FLEXCAN_MB_IDLE;
+            CanIf_TxConfirmation(Can_TxPduHandle[0][mb]); /* [SWS_Can_00276] */
+        }
+    }
+}
+void Can_MainFunction_BusOff(void)
+{
+    uint32 esr1;
+
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+    if (Can_ModuleState != CAN_STATE_READY)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_MAINFUNCTION_BUSOFF_SID, CAN_E_UNINIT);
+        return;
+    }
+    if (Can_ConfigPtr == NULL_PTR)
+        {
+        	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_MAINFUNCTION_WRITE_SID, CAN_E_PARAM_POINTER);
+            return;
+        }
+#endif
+    esr1 = FLEXCAN_DRV_GetErrorStatus(Can_ConfigPtr->HwUnit);  /* thanh ghi ESR1 */
+    if ((esr1 & CAN_ESR1_BOFFINT_MASK) != 0u)
+    {
+        /* xoa co bus-off + canh bao (khong goi FLEXCAN_BusOff_IRQHandler)  */
+        CAN0->ESR1 = CAN_ESR1_BOFFINT_MASK  | CAN_ESR1_BOFFDONEINT_MASK |
+                     CAN_ESR1_TWRNINT_MASK  | CAN_ESR1_RWRNINT_MASK;
+        CanIf_ControllerBusOff(Can_ConfigPtr->ControllerId);
+    }
+}
+Std_ReturnType Can_GetControllerErrorState( uint8 ControllerId, Can_ErrorStateType* ErrorStatePtr)
+{
+    uint32 esr1;
+    uint32 fltconf;
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+    if (Can_ModuleState != CAN_STATE_READY)         /* [SWS_Can_91005]      */
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERERRORSTATE_SID, CAN_E_UNINIT);
+        return E_NOT_OK;
+    }
+    if (ErrorStatePtr == NULL_PTR)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERERRORSTATE_SID, CAN_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (ControllerId != 0u)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERERRORSTATE_SID, CAN_E_PARAM_CONTROLLER);
+        return E_NOT_OK;
+    }
+#endif
+    (void)ControllerId;
+
+    esr1    = FLEXCAN_DRV_GetErrorStatus(Can_ConfigPtr->HwUnit);
+    fltconf = (esr1 & CAN_ESR1_FLTCONF_MASK) >> CAN_ESR1_FLTCONF_SHIFT;
+
+    if ((esr1 & CAN_ESR1_BOFFINT_MASK) != 0u)
+    {
+        *ErrorStatePtr = CAN_ERRORSTATE_BUSOFF;
+    }
+    else if (fltconf == 0x1u)
+    {
+        *ErrorStatePtr = CAN_ERRORSTATE_PASSIVE;
+    }
+    else
+    {
+        *ErrorStatePtr = CAN_ERRORSTATE_ACTIVE;
+    }
+    return E_OK;
+}
+Std_ReturnType Can_GetControllerTxErrorCounter( uint8 ControllerId, uint8* TxErrorCounterPtr)
+{
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+    if (Can_ModuleState != CAN_STATE_READY)         /* [SWS_Can_00517]      */
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERTXERRCNT_SID, CAN_E_UNINIT);
+        return E_NOT_OK;
+    }
+    if (TxErrorCounterPtr == NULL_PTR)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERTXERRCNT_SID, CAN_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if (ControllerId != 0u)
+    {
+    	(void)Det_ReportError(CAN_MODULE_ID, 0u, CAN_GETCONTROLLERTXERRCNT_SID, CAN_E_PARAM_CONTROLLER);
+        return E_NOT_OK;
+    }
+#endif
+    (void)ControllerId;
+    *TxErrorCounterPtr = (uint8)((CAN0->ECR & CAN_ECR_TXERRCNT_MASK) >> CAN_ECR_TXERRCNT_SHIFT);
+    return E_OK;
+}
 
