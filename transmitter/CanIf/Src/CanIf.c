@@ -172,5 +172,111 @@ const CanIf_ConfigType CanIf_ConfigSet = {
 	.PublicReadTxPduNotifyStatusApi = TRUE,
 	.TxPduReadNotifyStatus = CanIf_TxPduReadNotifyStatus
 };
+Std_ReturnType CanIf_Transmit(PduIdType TxPduId,const PduInfoType* PduInfoPtr)
+{
+    Can_PduType     CanPdu;          /* struct tu Can_GeneralTypes.h        */
+    Std_ReturnType  canRv;
+    uint8           ctrl;
+
+#if (CANIF_DEV_ERROR_DETECT == STD_ON)
+    if (CanIf_ModuleState != CANIF_STATE_INIT)      /* DET 30               */
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_UNINIT);
+        return E_NOT_OK;
+    }
+    if (CanIf_ConfigPtr == NULL_PTR)
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((PduInfoPtr == NULL_PTR) || (PduInfoPtr->SduDataPtr == NULL_PTR))
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    if ((TxPduId >= CanIf_ConfigPtr->TxPduCnt) ||
+        (TxPduId >= CANIF_TX_PDU_CNT))             /* DET 60               */
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_INVALID_TXPDUID);
+        return E_NOT_OK;
+    }
+    if (PduInfoPtr->SduLength > 8u)
+    {
+        (void)Det_ReportRuntimeError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_DATA_LENGTH_MISMATCH);
+        return E_NOT_OK;
+    }
+#endif
+
+    ctrl = CanIf_ConfigPtr->TxPduCtrl[TxPduId];
+
+#if (CANIF_DEV_ERROR_DETECT == STD_ON)
+    if (ctrl >= CANIF_CONTROLLER_CNT)
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_PARAM_CONTROLLERID);
+        return E_NOT_OK;
+    }
+    if (CanIf_PduMode[ctrl] == CANIF_OFFLINE)       /* DET 70               */
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_STOPPED);
+        return E_NOT_OK;
+    }
+    if (CanIf_CtrlState[ctrl] != CAN_CS_STARTED)    /* DET 21               */
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TRANSMIT_SID, CANIF_E_PARAM_CTRLMODE);
+        return E_NOT_OK;
+    }
+#else
+    if (CanIf_PduMode[ctrl] == CANIF_OFFLINE)
+    {
+        return E_NOT_OK;
+    }
+#endif
+
+    /* da co khung dang cho xac nhan? */
+    if (CanIf_TxBusy[TxPduId] != 0u)
+    {
+        return E_NOT_OK;
+    }
+
+    /* --- xay Can_PduType roi goi Can_Write ----------------------------- */
+    CanPdu.swPduHandle = TxPduId;                   /* [SWS_CANIF_00011]   */
+    CanPdu.length      = PduInfoPtr->SduLength;
+    CanPdu.id          = CanIf_ConfigPtr->TxPduCanId[TxPduId];
+    CanPdu.sdu         = PduInfoPtr->SduDataPtr;
+
+    canRv = Can_Write(CanIf_ConfigPtr->TxPduHth[TxPduId], &CanPdu);
+
+    /* Can_Write co the tra CAN_BUSY (0x02) -- khong phai E_NOT_OK          */
+    if (canRv != E_OK)
+    {
+        return E_NOT_OK;
+    }
+
+    CanIf_TxBusy[TxPduId] = 1u;
+    return E_OK;
+}
+void CanIf_TxConfirmation( PduIdType CanTxPduId )
+{
+#if (CANIF_DEV_ERROR_DETECT == STD_ON)
+    if (CanIf_ModuleState != CANIF_STATE_INIT)
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TXCONFIRMATION_SID, CANIF_E_UNINIT);
+        return;
+    }
+    if (CanIf_ConfigPtr == NULL_PTR)
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TXCONFIRMATION_SID, CANIF_E_PARAM_POINTER);
+        return;
+    }
+    if ((CanTxPduId >= CanIf_ConfigPtr->TxPduCnt) ||
+        (CanTxPduId >= CANIF_TX_PDU_CNT))         
+    {
+    	(void)Det_ReportError(CANIF_MODULE_ID, 0u, CANIF_TXCONFIRMATION_SID, CANIF_E_PARAM_LPDU);
+        return;
+    }
+#endif
+    CanIf_TxBusy[CanTxPduId]       = 0u;            
+    CanIf_TxConfirmCnt[CanTxPduId]++;
+}
 
 
