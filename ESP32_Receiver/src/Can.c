@@ -1,15 +1,7 @@
 /*
  * Can.c
  * AUTOSAR CP Release 4.4.0 CAN Driver Implementation for ESP32 (TWAI)
- * Assigned to: Nghia (ESP32 - Controller Initialization & Management)
- *
- * Implements:
- *   1. Can_Init()               [SWS_Can_00223] (ESP32 TWAI Hardware)
- *   2. Can_GetVersionInfo()     [SWS_Can_00224]
- *   3. Can_SetControllerMode()  [SWS_Can_00230] (ESP32 TWAI Hardware)
- *   4. Can_GetControllerMode()  [SWS_Can_91014]
- *   5. Can_MainFunction_Mode()  [SWS_Can_00368] (ESP32 TWAI Hardware)
- *   6. Can_DeInit()             [SWS_Can_91002] (ESP32 TWAI Hardware)
+ * Merged: Nghia (Init & Mode Management) + Trung (Rx & Error Handling)
  */
 
 #include "Can.h"
@@ -25,7 +17,7 @@ static uint8                   Can_ModuleState = CAN_STATE_UNINIT;
 static const Can_ConfigType*   Can_ConfigPtr   = NULL;
 static Can_ControllerStateType Can_TargetState = CAN_CS_UNINIT;
 
-/* --- Shared State (also referenced by ESP32_Receiver modules) ----------- */
+/* --- Shared State ------------------------------------------------------- */
 Can_ControllerStateType Can_CurrentState = CAN_CS_UNINIT;
 uint8                   Can_ActiveCtrlId = 0u;
 bool                    Can_ModePending  = false;
@@ -170,10 +162,6 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_ControllerStateType T
                 {
                     return E_NOT_OK;
                 }
-                 if (twai_get_status_info(&status_info) != ESP_OK)
-                {
-                    return E_NOT_OK;
-                }
             }
 
             /* [SWS_Can_00261]: Start TWAI controller to participate on bus */
@@ -263,9 +251,7 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_ControllerStateType T
                 return E_NOT_OK;
             }
 
-            /* [SWS_Can_00258], [SWS_Can_00290], [SWS_Can_00404]:
-             * ESP32 TWAI has no CAN bus-wakeup sleep mode -> emulate logical SLEEP
-             * while hardware remains in TWAI_STATE_STOPPED. */
+            /* [SWS_Can_00258], [SWS_Can_00290], [SWS_Can_00404]: Logical SLEEP */
             Can_CurrentState = CAN_CS_SLEEP;
             Can_TargetState  = CAN_CS_SLEEP;
             Can_ModePending  = false;
@@ -389,46 +375,33 @@ void Can_DeInit(void)
     (void)twai_driver_uninstall();
 }
 
-/* --- Default ESP32 Configuration Set (GPIO21 TX, GPIO22 RX, 500 kbps) --- */
-const Can_ConfigType Can_ConfigSet = {
-    .ControllerId  = 0u,
-    .TxPin         = GPIO_NUM_21,
-    .RxPin         = GPIO_NUM_22,
-    .OperatingMode = TWAI_MODE_NORMAL,
-    .BaudrateKbps  = 500u,
-    .TimingConfig  = TWAI_TIMING_CONFIG_500KBITS(),
-    .FilterConfig  = TWAI_FILTER_CONFIG_ACCEPT_ALL(),
-    .TxQueueLen    = 5u,
-    .RxQueueLen    = 16u
-};
-
-
-
-
-
 /* =========================================================================
- * PHẦN CỦA TRUNG: CAN RX & GIÁM SÁT LỖI (AUTOSAR CP R4.4.0)
+ * 7. Can_MainFunction_Read()  [SWS_Can_00226], [SWS_Can_00108]
  * ========================================================================= */
-
-/* [SWS_Can_00226], [SWS_Can_00108], [SWS_Can_00279], [SWS_Can_00423], [SWS_Can_00395], [SWS_Can_00236] */
-void Can_MainFunction_Read(void) {
-    if (Can_CurrentState != CAN_CS_STARTED) {
+void Can_MainFunction_Read(void)
+{
+    if (Can_CurrentState != CAN_CS_STARTED)
+    {
         return;
     }
 
     /* [SWS_Can_00395]: Kiểm tra tràn/mất gói trong RX FIFO */
     twai_status_info_t status_info;
-    if (twai_get_status_info(&status_info) == ESP_OK) {
-        if (status_info.rx_missed_count > Can_LastRxMissed) {
+    if (twai_get_status_info(&status_info) == ESP_OK)
+    {
+        if (status_info.rx_missed_count > Can_LastRxMissed)
+        {
             Can_LastRxMissed = status_info.rx_missed_count;
-            Det_ReportRuntimeError(CAN_MODULE_ID, 0U, CAN_SID_MAIN_FUNCTION_READ, CAN_E_DATALOST);
+            (void)Det_ReportRuntimeError(CAN_MODULE_ID, 0U, CAN_SID_MAIN_FUNCTION_READ, CAN_E_DATALOST);
         }
     }
 
     twai_message_t rx_msg;
-    while (twai_receive(&rx_msg, 0) == ESP_OK) {
+    while (twai_receive(&rx_msg, 0) == ESP_OK)
+    {
         /* [SWS_Can_00236]: Bỏ qua Remote Transmission Request (RTR) */
-        if (rx_msg.rtr != 0U) {
+        if (rx_msg.rtr != 0U)
+        {
             continue;
         }
 
@@ -449,17 +422,23 @@ void Can_MainFunction_Read(void) {
     }
 }
 
-/* [SWS_Can_00227], [SWS_Can_00109], [SWS_Can_00020], [SWS_Can_00272], [SWS_Can_00274] */
-void Can_MainFunction_BusOff(void) {
-      if ((Can_ModuleState != CAN_STATE_READY) ||
-        (Can_CurrentState != CAN_CS_STARTED)) {
+/* =========================================================================
+ * 8. Can_MainFunction_BusOff()  [SWS_Can_00227], [SWS_Can_00109]
+ * ========================================================================= */
+void Can_MainFunction_BusOff(void)
+{
+    if (Can_CurrentState == CAN_CS_UNINIT)
+    {
         return;
     }
 
     twai_status_info_t status_info;
-    if (twai_get_status_info(&status_info) == ESP_OK) {
-        if (status_info.state == TWAI_STATE_BUS_OFF) {
-            if (Can_CurrentState != CAN_CS_STOPPED) {
+    if (twai_get_status_info(&status_info) == ESP_OK)
+    {
+        if (status_info.state == TWAI_STATE_BUS_OFF)
+        {
+            if (Can_CurrentState != CAN_CS_STOPPED)
+            {
                 /* [SWS_Can_00272]: Chuyển sang STOPPED và báo lên CanIf */
                 Can_CurrentState = CAN_CS_STOPPED;
                 Can_ModePending  = false;
@@ -469,71 +448,100 @@ void Can_MainFunction_BusOff(void) {
     }
 }
 
-/* [SWS_Can_91004] .. [SWS_Can_91008] */
-Std_ReturnType Can_GetControllerErrorState(uint8_t ControllerId, Can_ErrorStateType* ErrorStatePtr) {
-    if (Can_CurrentState == CAN_CS_UNINIT) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_UNINIT);
+/* =========================================================================
+ * 9. Can_GetControllerErrorState()  [SWS_Can_91004] .. [SWS_Can_91008]
+ * ========================================================================= */
+Std_ReturnType Can_GetControllerErrorState(uint8_t ControllerId, Can_ErrorStateType* ErrorStatePtr)
+{
+    if (Can_CurrentState == CAN_CS_UNINIT)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_UNINIT);
 #endif
         return E_NOT_OK;
     }
-     if ((ControllerId >= CAN_CONTROLLER_CNT) ||
-        (ControllerId != Can_ActiveCtrlId)) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_CONTROLLER);
+    if (ControllerId != Can_ActiveCtrlId)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_CONTROLLER);
 #endif
         return E_NOT_OK;
     }
-    if (ErrorStatePtr == NULL) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_POINTER);
+    if (ErrorStatePtr == NULL)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_ERROR_STATE, CAN_E_PARAM_POINTER);
 #endif
         return E_NOT_OK;
     }
 
     twai_status_info_t status_info;
-    if (twai_get_status_info(&status_info) != ESP_OK) {
+    if (twai_get_status_info(&status_info) != ESP_OK)
+    {
         return E_NOT_OK;
     }
 
-    if (status_info.state == TWAI_STATE_BUS_OFF) {
+    if (status_info.state == TWAI_STATE_BUS_OFF)
+    {
         *ErrorStatePtr = CAN_ERRORSTATE_BUSOFF;
-    } else if ((status_info.tx_error_counter >= 128U) || (status_info.rx_error_counter >= 128U)) {
+    }
+    else if ((status_info.tx_error_counter >= 128U) || (status_info.rx_error_counter >= 128U))
+    {
         *ErrorStatePtr = CAN_ERRORSTATE_PASSIVE;
-    } else {
+    }
+    else
+    {
         *ErrorStatePtr = CAN_ERRORSTATE_ACTIVE;
     }
     return E_OK;
 }
 
-/* [SWS_Can_00511] .. [SWS_Can_00515] */
-Std_ReturnType Can_GetControllerRxErrorCounter(uint8_t ControllerId, uint8_t* RxErrorCounterPtr) {
-    if ((Can_ModuleState != CAN_STATE_READY) ||
-        (Can_CurrentState == CAN_CS_UNINIT)) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_UNINIT);
+/* =========================================================================
+ * 10. Can_GetControllerRxErrorCounter()  [SWS_Can_00511] .. [SWS_Can_00515]
+ * ========================================================================= */
+Std_ReturnType Can_GetControllerRxErrorCounter(uint8_t ControllerId, uint8_t* RxErrorCounterPtr)
+{
+    if (Can_CurrentState == CAN_CS_UNINIT)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_UNINIT);
 #endif
         return E_NOT_OK;
     }
-    if ((ControllerId >= CAN_CONTROLLER_CNT) ||
-        (ControllerId != Can_ActiveCtrlId)) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_CONTROLLER);
+    if (ControllerId != Can_ActiveCtrlId)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_CONTROLLER);
 #endif
         return E_NOT_OK;
     }
-    if (RxErrorCounterPtr == NULL) {
-#if CAN_DEV_ERROR_DETECT
-        Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_POINTER);
+    if (RxErrorCounterPtr == NULL)
+    {
+#if (CAN_DEV_ERROR_DETECT == STD_ON)
+        (void)Det_ReportError(CAN_MODULE_ID, 0U, CAN_SID_GET_RX_ERR_COUNTER, CAN_E_PARAM_POINTER);
 #endif
         return E_NOT_OK;
     }
 
     twai_status_info_t status_info;
-    if (twai_get_status_info(&status_info) != ESP_OK) {
+    if (twai_get_status_info(&status_info) != ESP_OK)
+    {
         return E_NOT_OK;
     }
 
     *RxErrorCounterPtr = (uint8_t)(status_info.rx_error_counter & 0xFFU);
     return E_OK;
 }
+
+/* --- Default ESP32 Configuration Set (GPIO21 TX, GPIO22 RX, 500 kbps) --- */
+const Can_ConfigType Can_ConfigSet = {
+    .ControllerId  = 0u,
+    .TxPin         = GPIO_NUM_21,
+    .RxPin         = GPIO_NUM_22,
+    .OperatingMode = TWAI_MODE_NORMAL,
+    .BaudrateKbps  = 500u,
+    .TimingConfig  = TWAI_TIMING_CONFIG_500KBITS(),
+    .FilterConfig  = TWAI_FILTER_CONFIG_ACCEPT_ALL(),
+    .TxQueueLen    = 5u,
+    .RxQueueLen    = 16u
+};

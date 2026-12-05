@@ -13,11 +13,6 @@
 #include "Det.h"
 
 /* --- Include Trung's 5 ESP32_Receiver files directly to verify integration --- */
-#include "../../can-autosar-repo/ESP32_Receiver/1_Can_MainFunction_Read.c"
-#include "../../can-autosar-repo/ESP32_Receiver/2_Can_MainFunction_BusOff.c"
-#include "../../can-autosar-repo/ESP32_Receiver/3_Can_GetControllerErrorState.c"
-#include "../../can-autosar-repo/ESP32_Receiver/4_Can_GetControllerRxErrorCounter.c"
-#include "../../can-autosar-repo/ESP32_Receiver/5_CanIf_RxIndication.c"
 
 /* --- DET Inspection Symbols from Det.c ---------------------------------- */
 extern uint16 Det_LastModuleId;
