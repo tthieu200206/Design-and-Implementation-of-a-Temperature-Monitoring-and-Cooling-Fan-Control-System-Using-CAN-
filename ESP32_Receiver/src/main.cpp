@@ -28,6 +28,8 @@ volatile uint32_t g_rxFrameCount = 0;
 volatile PduIdType g_lastRxPduId = 0xFFFF;
 uint8_t g_lastPayload[8] = {0};
 unsigned long g_lastDisplayMs = 0;
+unsigned long g_lastRxTime = 0;
+#define CAN_RX_TIMEOUT_MS 500u
 
 /* --- Callback được CanIf_RxIndication() gọi lên khi nhận đúng CAN ID ----- */
 extern "C" void User_CanRxIndication(
@@ -49,6 +51,7 @@ extern "C" void User_CanRxIndication(
     }
 
     g_rxFrameCount++;
+    g_lastRxTime = millis();
 }
 
 const char* getModeName(Can_ControllerStateType mode) {
@@ -145,7 +148,8 @@ void loop() {
     display.print("Rx: ");
     display.println(g_rxFrameCount);
 
-    if (g_rxFrameCount == 0u)
+   if ((g_rxFrameCount == 0u) ||
+    ((unsigned long)(millis() - g_lastRxTime) > CAN_RX_TIMEOUT_MS))
     {
         display.println("Waiting S32K144...");
     }
