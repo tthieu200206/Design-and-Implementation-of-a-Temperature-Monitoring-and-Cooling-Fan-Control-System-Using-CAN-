@@ -34,7 +34,7 @@
 void FAN_Init(void);
 
 /* goi dinh ky (10 ms).  temp01 = nhiet do * 0.01 do C de dieu khien tu dong */
-void FAN_Task(int32_t temp01);
+void FAN_Task(int32_t temp01, uint8 tempValid);
 
 uint8 FAN_GetMode(void);    /* FAN_MODE_AUTO / FAN_MODE_MANUAL */
 uint8 FAN_GetState(void);   /* FAN_OFF / FAN_ON                */
