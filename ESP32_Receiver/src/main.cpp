@@ -1,3 +1,4 @@
+
 #include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_GFX.h>
@@ -29,18 +30,25 @@ uint8_t g_lastPayload[8] = {0};
 unsigned long g_lastDisplayMs = 0;
 
 /* --- Callback được CanIf_RxIndication() gọi lên khi nhận đúng CAN ID ----- */
-extern "C" void User_CanRxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr) {
-    if ((PduInfoPtr == NULL) || (PduInfoPtr->SduDataPtr == NULL)) {
+extern "C" void User_CanRxIndication(
+    PduIdType RxPduId,
+    const PduInfoType* PduInfoPtr)
+{
+    if ((PduInfoPtr == NULL) ||
+        (PduInfoPtr->SduDataPtr == NULL) ||
+        (PduInfoPtr->SduLength != 8u))
+    {
         return;
     }
 
-    g_rxFrameCount++;
     g_lastRxPduId = RxPduId;
 
-    uint8_t len = (PduInfoPtr->SduLength <= 8) ? PduInfoPtr->SduLength : 8;
-    for (uint8_t i = 0; i < len; i++) {
+    for (uint8_t i = 0u; i < 8u; i++)
+    {
         g_lastPayload[i] = PduInfoPtr->SduDataPtr[i];
     }
+
+    g_rxFrameCount++;
 }
 
 const char* getModeName(Can_ControllerStateType mode) {
@@ -83,44 +91,95 @@ void loop() {
     Can_MainFunction_Read();
 
     /* Cập nhật Serial & màn hình OLED mỗi 500ms */
-    if (millis() - g_lastDisplayMs >= 500) {
-        g_lastDisplayMs = millis();
+    if (millis() - g_lastDisplayMs >= 500)
+{
+    g_lastDisplayMs = millis();
 
-        Can_ControllerStateType currentMode = CAN_CS_UNINIT;
-        CanIf_GetControllerMode(0, &currentMode);
+    Can_ControllerStateType currentMode = CAN_CS_UNINIT;
+    CanIf_GetControllerMode(0, &currentMode);
 
-        /* Tạm giải mã theo chuẩn phổ biến: Byte 0 = Temp nguyên, Byte 1 = Temp thập phân, Byte 2 = Fan */
-        float tempC = g_lastPayload[0] + (g_lastPayload[1] / 100.0f);
-        uint8_t fanState = g_lastPayload[2];
+    /* Giai ma nhiet do int16 big-endian */
+    int16_t tempRaw = (int16_t)(
+        ((uint16_t)g_lastPayload[0] << 8) |
+        (uint16_t)g_lastPayload[1]
+    );
 
-        Serial.printf("[CAN:%s] RxCnt:%lu | PDU:%u | Raw: %02X %02X %02X %02X %02X %02X %02X %02X\n",
-                      getModeName(currentMode), g_rxFrameCount, g_lastRxPduId,
-                      g_lastPayload[0], g_lastPayload[1], g_lastPayload[2], g_lastPayload[3],
-                      g_lastPayload[4], g_lastPayload[5], g_lastPayload[6], g_lastPayload[7]);
+    float tempC = (float)tempRaw / 100.0f;
 
-        display.clearDisplay();
-        display.setCursor(0, 0);
-        display.println("ESP32 CAN RECEIVER");
-        display.println("--------------------");
-        display.print("State: ");
-        display.print(getModeName(currentMode));
-        display.print(" | Rx:");
-        display.println(g_rxFrameCount);
+    uint8_t mode      = g_lastPayload[2];
+    uint8_t fanState  = g_lastPayload[3];
+    uint8_t tempValid = g_lastPayload[4] & 0x01u;
+    uint8_t sequence  = g_lastPayload[5];
 
-        if (g_rxFrameCount == 0) {
-            display.println("");
-            display.println("Waiting S32K144...");
-        } else {
-            display.print("Temp:  ");
-            display.print(tempC, 1);
-            display.println(" C");
-            display.print("Fan:   ");
-            display.println(fanState ? "ON" : "OFF");
-            display.printf("Hex:%02X %02X %02X %02X",
-                           g_lastPayload[0], g_lastPayload[1], g_lastPayload[2], g_lastPayload[3]);
-        }
-        display.display();
+    /* Kiem tra XOR */
+    uint8_t checksum = 0u;
+
+    for (uint8_t i = 0u; i < 7u; i++)
+    {
+        checksum ^= g_lastPayload[i];
     }
 
-    delay(10);
+    bool checksumValid = (checksum == g_lastPayload[7]);
+
+    Serial.printf(
+        "[CAN:%s] RxCnt:%lu | PDU:%u | "
+        "Raw: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+        getModeName(currentMode),
+        (unsigned long)g_rxFrameCount,
+        g_lastRxPduId,
+        g_lastPayload[0], g_lastPayload[1],
+        g_lastPayload[2], g_lastPayload[3],
+        g_lastPayload[4], g_lastPayload[5],
+        g_lastPayload[6], g_lastPayload[7]
+    );
+
+    display.clearDisplay();
+    display.setCursor(0, 0);
+
+    display.println("ESP32 CAN RECEIVER");
+    display.println("--------------------");
+
+    display.print("State: ");
+    display.println(getModeName(currentMode));
+
+    display.print("Rx: ");
+    display.println(g_rxFrameCount);
+
+    if (g_rxFrameCount == 0u)
+    {
+        display.println("Waiting S32K144...");
+    }
+    else if (!checksumValid)
+    {
+        display.println("Checksum Error!");
+    }
+    else if ((tempValid == 0u) ||
+             (tempRaw == (int16_t)0x8000))
+    {
+        display.println("Sensor Error!");
+        display.print("Mode: ");
+        display.println(mode == 0u ? "AUTO" : "MANUAL");
+        display.print("Fan: ");
+        display.println(fanState ? "ON" : "OFF");
+        display.print("Seq: ");
+        display.println(sequence);
+    }
+    else
+    {
+        display.print("Temp: ");
+        display.print(tempC, 2);
+        display.println(" C");
+
+        display.print("Mode: ");
+        display.println(mode == 0u ? "AUTO" : "MANUAL");
+
+        display.print("Fan: ");
+        display.println(fanState ? "ON" : "OFF");
+
+        display.print("Seq: ");
+        display.println(sequence);
+    }
+
+    display.display();
+}
 }
