@@ -46,8 +46,8 @@ static void FAN_Write(uint8 on)
 {
     if (on != 0u)
     {
-        PINS_DRV_SetPins(PTA, FAN_INA_MASK);        /* INA = 1             */
-        PINS_DRV_ClearPins(PTA, FAN_INB_MASK);      /* INB = 0 -> quay thuan*/
+        PINS_DRV_SetPins(PTA, FAN_INB_MASK);
+        PINS_DRV_ClearPins(PTA, FAN_INA_MASK);
     }
     else
     {
@@ -72,7 +72,7 @@ void FAN_Init(void)
 /* ------------------------------------------------------------------------ *
  *  Xu ly SW2 + dieu khien tu dong.  Goi dinh ky 10 ms.
  * ------------------------------------------------------------------------ */
-void FAN_Task(int32_t temp01)
+void FAN_Task(int32_t temp01, uint8 tempValid)
 {
     uint32 now = OSIF_GetMilliseconds();
     uint8  raw;
@@ -124,6 +124,12 @@ void FAN_Task(int32_t temp01)
     /* --- 2. dieu khien tu dong ----------------------------------------- */
     if (Fan_Mode == FAN_MODE_AUTO)
     {
+    	if (tempValid == 0u)
+    	    {
+    	        Fan_State = FAN_OFF;
+    	        FAN_Write(FAN_OFF);
+    	        return;
+    	    }
         want = Fan_State;                    /* giu nguyen trong vung 2 C   */
         if (temp01 >= (int32_t)FAN_ON_TEMP01)
         {
@@ -151,5 +157,6 @@ uint8 FAN_GetState(void)
 {
     return Fan_State;
 }
+
 
 
