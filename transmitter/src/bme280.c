@@ -294,7 +294,17 @@ Std_ReturnType BME280_ReadTemperature(int32_t *temp01)
     {
         return E_NOT_OK;
     }
+    uint8 chipId = 0u;
 
+    if (BME280_ReadRegs(BME280_REG_ID, &chipId, 1u) != E_OK)
+    {
+        return E_NOT_OK;
+    }
+
+    if (chipId != 0x58u)
+    {
+        return E_NOT_OK;
+    }
     /* Burst read 3 byte 0xFA..0xFC trong 1 khung CSB=0 (datasheet 4.1) */
     if (BME280_ReadRegs(BME280_REG_TEMP_MSB, raw, 3u) != E_OK)
     {
@@ -303,7 +313,10 @@ Std_ReturnType BME280_ReadTemperature(int32_t *temp01)
 
     /* 20 bit, big endian: [19:12] [11:4] [3:0] (Table 30) */
     adc_T = ((int32_t)raw[0] << 12) | ((int32_t)raw[1] << 4) | ((int32_t)raw[2] >> 4);
-
+    if ((adc_T == 0) || (adc_T == 0xFFFFFu))
+    {
+        return E_NOT_OK;
+    }
     /* Cong thuc bu nhiet do fixed-point, datasheet 4.2.3 */
     var1 = ((((adc_T >> 3) - ((int32_t)Bme280_dig_T1 << 1))) *
             ((int32_t)Bme280_dig_T2)) >> 11;
@@ -314,4 +327,20 @@ Std_ReturnType BME280_ReadTemperature(int32_t *temp01)
 
     *temp01 = (tFine * 5 + 128) >> 8;   /* 0.01 do C */
     return E_OK;
+}
+Std_ReturnType BME280_Recover(void)
+{
+    uint8 chipId = 0u;
+
+    if (BME280_ReadRegs(BME280_REG_ID, &chipId, 1u) != E_OK)
+    {
+        return E_NOT_OK;
+    }
+
+    if (chipId != 0x58u)
+    {
+        return E_NOT_OK;
+    }
+
+    return BME280_Init();
 }
