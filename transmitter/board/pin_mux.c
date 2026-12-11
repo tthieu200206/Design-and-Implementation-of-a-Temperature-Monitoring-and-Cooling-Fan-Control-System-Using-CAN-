@@ -38,11 +38,13 @@ BOARD_InitPins:
 - pin_list:
   - {pin_num: '9', peripheral: CAN0, signal: 'rxd, rxd', pin_signal: PTE4, PS: no_init}
   - {pin_num: '8', peripheral: CAN0, signal: 'txd, txd', pin_signal: PTE5, PS: no_init}
-  - {pin_num: '72', peripheral: LPI2C0, signal: 'scl, scl', pin_signal: PTA3, PS: no_init}
-  - {pin_num: '73', peripheral: LPI2C0, signal: 'sda, sda', pin_signal: PTA2, PS: no_init}
   - {pin_num: '50', peripheral: PORTC, signal: 'port, 12', pin_signal: PTC12, direction: INPUT}
-  - {pin_num: '90', peripheral: PORTA, signal: 'port, 12', pin_signal: PTA12, direction: OUTPUT, PS: no_init}
   - {pin_num: '89', peripheral: PORTA, signal: 'port, 13', pin_signal: PTA13, direction: OUTPUT, PS: no_init}
+  - {pin_num: '90', peripheral: PORTA, signal: 'port, 12', pin_signal: PTA12, direction: OUTPUT, PS: no_init}
+  - {pin_num: '27', peripheral: LPSPI0, signal: 'pcs, 0', pin_signal: PTB5, direction: OUTPUT}
+  - {pin_num: '48', peripheral: LPSPI0, signal: 'sck, sck', pin_signal: PTB2, direction: OUTPUT}
+  - {pin_num: '47', peripheral: LPSPI0, signal: sin, pin_signal: PTB3, direction: INPUT}
+  - {pin_num: '28', peripheral: LPSPI0, signal: sout, pin_signal: PTB4, direction: OUTPUT}
  * BE CAREFUL MODIFYING THIS COMMENT - IT IS YAML SETTINGS FOR TOOLS ***********
  */
 /* clang-format on */
@@ -80,7 +82,7 @@ pin_settings_config_t g_pin_mux_InitConfigArr0[NUM_OF_CONFIGURED_PINS0] = {
         .initValue       = 0U,
     },
     {
-        .base            = PORTA,
+        .base            = PORTB,
         .pinPortIdx      = 2U,
         .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
         .driveSelect     = PORT_LOW_DRIVE_STRENGTH,
@@ -93,12 +95,38 @@ pin_settings_config_t g_pin_mux_InitConfigArr0[NUM_OF_CONFIGURED_PINS0] = {
         .digitalFilter   = false,
     },
     {
-        .base            = PORTA,
+        .base            = PORTB,
         .pinPortIdx      = 3U,
         .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
         .driveSelect     = PORT_LOW_DRIVE_STRENGTH,
         .passiveFilter   = false,
         .mux             = PORT_MUX_ALT3,
+        .pinLock         = false,
+        .intConfig       = PORT_DMA_INT_DISABLED,
+        .clearIntFlag    = false,
+        .gpioBase        = NULL,
+        .digitalFilter   = false,
+    },
+    {
+        .base            = PORTB,
+        .pinPortIdx      = 4U,
+        .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
+        .driveSelect     = PORT_LOW_DRIVE_STRENGTH,
+        .passiveFilter   = false,
+        .mux             = PORT_MUX_ALT3,
+        .pinLock         = false,
+        .intConfig       = PORT_DMA_INT_DISABLED,
+        .clearIntFlag    = false,
+        .gpioBase        = NULL,
+        .digitalFilter   = false,
+    },
+    {
+        .base            = PORTB,
+        .pinPortIdx      = 5U,
+        .pullConfig      = PORT_INTERNAL_PULL_NOT_ENABLED,
+        .driveSelect     = PORT_LOW_DRIVE_STRENGTH,
+        .passiveFilter   = false,
+        .mux             = PORT_MUX_ALT4,
         .pinLock         = false,
         .intConfig       = PORT_DMA_INT_DISABLED,
         .clearIntFlag    = false,
