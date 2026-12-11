@@ -21,6 +21,6 @@ Std_ReturnType BME280_Init(void);
  *     -1250 -> -12.50 do C
  *  Tra E_NOT_OK neu loi I2C / sensor khong phan hoi -> *temp01 giu nguyen. */
 Std_ReturnType BME280_ReadTemperature(int32_t *temp01);
-
+Std_ReturnType BME280_Recover(void);
 #endif /* INC_BME280_H_ */
 
