@@ -28,7 +28,7 @@
 
 #define APP_TICK_MS             (10u)
 #define APP_TEMP_PERIOD_MS      (100u)   /* doc BME280 moi 100 ms          */
-#define APP_TX_PERIOD_MS        (200u)   /* gui CAN moi 200 ms             */
+#define APP_TX_PERIOD_MS        (100u)   /* gui CAN moi 200 ms             */
 #define APP_TX_PDU_ID           (0u)     /* TxPdu 0 -> CanId 0x123 -> ESP32 RxPduId 0 */
 #define APP_FRAME_LEN           (8u)     /* bat buoc: ESP32 yeu cau 8 byte  */
 #define APP_TEMP_INVALID        ((int16_t)0x8000)
@@ -41,7 +41,7 @@ volatile uint8   App_Mode      = 0u;     /* 0 = AUTO, 1 = MANUAL           */
 volatile uint8   App_FanOn     = 0u;     /* 0 = OFF,  1 = ON               */
 volatile uint8   App_TxOk      = 0u;     /* so khung gui thanh cong        */
 volatile uint8   App_TxFail    = 0u;     /* so khung loi / ban              */
-
+static uint8 App_BmpRetry = 0u;
 /* ======================================================================== *
  *  Goi 8 byte trang thai len CAN (TxPduId 0 -> CanId 0x123)
  * ======================================================================== */
@@ -123,7 +123,7 @@ int main(void)
         tick++;
 
         /* --- 10 ms: xu ly SW2 + dieu khien quat theo nhiet do --------- */
-        FAN_Task(App_Temp01);
+        FAN_Task(App_Temp01, App_TempValid);
         App_Mode  = FAN_GetMode();
         App_FanOn = FAN_GetState();
 
@@ -133,10 +133,20 @@ int main(void)
         	if (BME280_ReadTemperature(&App_Temp01) == E_OK)
         	{
         	    App_TempValid = 1u;
+        	    App_BmpRetry = 0u;
         	}
         	else
         	{
         	    App_TempValid = 0u;
+        	    if (App_BmpRetry < 10u)
+        	           {
+        	               App_BmpRetry++;
+        	           }
+        	           else
+        	           {
+        	               App_BmpRetry = 0u;
+        	               (void)BME280_Recover();
+        	           }
         	}
             /* loi I2C -> giu nguyen gia tri cu, khong reset ve 0         */
         }
@@ -148,18 +158,17 @@ int main(void)
         }
 
         /* --- 4 ham polling cua Can driver (khong dung interrupt) ------- */
-        Can_MainFunction_Write();                 /* 1 ms  -> TxConfirm    */
-        Can_MainFunction_Read();                  /* 1 ms  -> RxIndicate   */
+        Can_MainFunction_Write();
+
         if ((tick % 5u) == 0u)
         {
-            Can_MainFunction_BusOff();            /* 5 ms                  */
+            Can_MainFunction_BusOff();
         }
         if ((tick % 10u) == 0u)
         {
-            Can_MainFunction_Mode();              /* 10 ms                 */
+            Can_MainFunction_Mode();
         }
     }
 
 }
-
 
